@@ -1,0 +1,734 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Terry Laboratories Domestic Samples CRM</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useEffect } = React;
+
+    // Download icon component
+    const Download = ({ className }) => (
+      <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+      </svg>
+    );
+
+    function TerryLabsCRM() {
+      const [view, setView] = useState('database');
+      const [search, setSearch] = useState('');
+      const [filter, setFilter] = useState('all');
+      const [sortBy, setSortBy] = useState('date');
+      const [sortOrder, setSortOrder] = useState('desc');
+      const [selectedEntry, setSelectedEntry] = useState(null);
+      const [editMode, setEditMode] = useState(false);
+      const [selectedForMerge, setSelectedForMerge] = useState([]);
+      const [followUpNotes, setFollowUpNotes] = useState({});
+      const [followUpDates, setFollowUpDates] = useState({});
+      const [recordOverrides, setRecordOverrides] = useState({});
+      const [newEntries, setNewEntries] = useState([]);
+      const [showAddModal, setShowAddModal] = useState(false);
+      const [saveStatus, setSaveStatus] = useState('');
+      const [isLoading, setIsLoading] = useState(true);
+      const [newEntry, setNewEntry] = useState({
+        company: '', contact: '', email: '', region: '', products: [''],
+        date: new Date().toISOString().split('T')[0],
+        newCustomer: false, newProduct: false, purchased: false,
+        lostBid: false, technicalNo: false, awaitingPO: false,
+        nextFollowUpDate: '', followUp: ''
+      });
+
+      // Load saved data on mount
+      useEffect(() => {
+        const loadData = async () => {
+          try {
+            const saved = localStorage.getItem('terry-crm-data');
+            if (saved) {
+              const data = JSON.parse(saved);
+              setFollowUpNotes(data.notes || {});
+              setFollowUpDates(data.dates || {});
+              setRecordOverrides(data.overrides || {});
+              setNewEntries(data.newEntries || []);
+            }
+          } catch (e) {
+            console.log('No saved data found:', e);
+          }
+          setIsLoading(false);
+        };
+        loadData();
+      }, []);
+
+      // Save data to localStorage
+      const saveData = (notes, dates, overrides, entries = newEntries) => {
+        setSaveStatus('Saving...');
+        try {
+          localStorage.setItem('terry-crm-data', JSON.stringify({
+            notes: notes || followUpNotes,
+            dates: dates || followUpDates,
+            overrides: overrides || recordOverrides,
+            newEntries: entries,
+            lastSaved: new Date().toISOString()
+          }));
+          setSaveStatus('Saved!');
+          setTimeout(() => setSaveStatus(''), 2000);
+        } catch (e) {
+          setSaveStatus('Error saving');
+          console.error('Save error:', e);
+        }
+      };
+
+      // Reset all saved data
+      const resetData = () => {
+        if (confirm('Are you sure you want to reset all saved data?')) {
+          localStorage.removeItem('terry-crm-data');
+          setFollowUpNotes({});
+          setFollowUpDates({});
+          setRecordOverrides({});
+          setNewEntries([]);
+          setSaveStatus('Data reset!');
+          setTimeout(() => setSaveStatus(''), 2000);
+        }
+      };
+
+      // Add a new entry
+      const addEntry = () => {
+        const validProducts = newEntry.products.filter(p => p.trim() !== '');
+        if (!newEntry.company || validProducts.length === 0) {
+          alert('Please enter at least a Company and one Product');
+          return;
+        }
+        const entry = {
+          ...newEntry,
+          id: `new-${Date.now()}`,
+          product: validProducts.join(', '),
+          followUpDate: newEntry.followUp ? new Date().toISOString() : null
+        };
+        delete entry.products;
+        const updatedEntries = [...newEntries, entry];
+        setNewEntries(updatedEntries);
+        saveData(followUpNotes, followUpDates, recordOverrides, updatedEntries);
+        setNewEntry({
+          company: '', contact: '', email: '', region: '', products: [''],
+          date: new Date().toISOString().split('T')[0],
+          newCustomer: false, newProduct: false, purchased: false,
+          lostBid: false, technicalNo: false, awaitingPO: false,
+          nextFollowUpDate: '', followUp: ''
+        });
+        setShowAddModal(false);
+      };
+
+      const addProductField = () => setNewEntry({...newEntry, products: [...newEntry.products, '']});
+      const removeProductField = (index) => {
+        if (newEntry.products.length > 1) {
+          setNewEntry({...newEntry, products: newEntry.products.filter((_, i) => i !== index)});
+        }
+      };
+      const updateProductField = (index, value) => {
+        const updated = [...newEntry.products];
+        updated[index] = value;
+        setNewEntry({...newEntry, products: updated});
+      };
+
+      const deleteEntry = (entryId) => {
+        if (confirm('Are you sure you want to delete this entry?')) {
+          const updatedEntries = newEntries.filter(e => e.id !== entryId);
+          setNewEntries(updatedEntries);
+          saveData(followUpNotes, followUpDates, recordOverrides, updatedEntries);
+          setSelectedEntry(null);
+        }
+      };
+
+      // Email template generator
+      const generateEmailTemplate = (entry) => {
+        const products = entry.product.split(',').map(p => p.trim()).join(', ');
+        const firstName = entry.contact.split(' ')[0] || entry.contact;
+        let subject = '', body = '';
+        
+        if (entry.awaitingPO) {
+          subject = `Following Up - ${products} Purchase Order`;
+          body = `Hi ${firstName},\n\nI hope this email finds you well. I wanted to follow up regarding the ${products} sample(s) you received.\n\nI understand you're interested in moving forward - please let me know if you need any additional information to process the purchase order.\n\nLooking forward to hearing from you.\n\nBest regards`;
+        } else if (entry.followUp && entry.followUp.length > 0) {
+          subject = `Checking In - ${products} Sample`;
+          body = `Hi ${firstName},\n\nI wanted to check in regarding the ${products} sample(s) we sent on ${entry.date}.\n\nHave you had a chance to evaluate the product? I'd love to hear your feedback.\n\nPlease let me know if you need any additional samples or documentation.\n\nBest regards`;
+        } else {
+          subject = `Following Up - ${products} Sample from Terry Laboratories`;
+          body = `Hi ${firstName},\n\nI hope you're doing well. I wanted to follow up on the ${products} sample(s) we sent on ${entry.date}.\n\nHave you had a chance to review the sample? I'd be happy to answer any questions.\n\nBest regards`;
+        }
+        return { subject, body };
+      };
+
+      const openEmailWithTemplate = (entry) => {
+        const { subject, body } = generateEmailTemplate(entry);
+        window.open(`mailto:${entry.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`, '_blank');
+      };
+
+      const toggleMergeSelection = (entry) => {
+        setSelectedForMerge(prev => {
+          const isSelected = prev.find(e => e.id === entry.id);
+          return isSelected ? prev.filter(e => e.id !== entry.id) : [...prev, entry];
+        });
+      };
+
+      const mergeEntries = () => {
+        if (selectedForMerge.length < 2) {
+          alert('Please select at least 2 entries to merge');
+          return;
+        }
+        const baseEntry = selectedForMerge[0];
+        const allProducts = selectedForMerge.flatMap(e => e.product.split(',').map(p => p.trim())).filter((p, i, arr) => p && arr.indexOf(p) === i);
+        const allNotes = selectedForMerge.filter(e => e.followUp).map(e => e.followUp).filter((n, i, arr) => arr.indexOf(n) === i).join('; ');
+        const mostRecentDate = selectedForMerge.filter(e => e.followUpDate).sort((a, b) => new Date(b.followUpDate) - new Date(a.followUpDate))[0]?.followUpDate;
+
+        const mergedEntry = { ...baseEntry, id: `new-${Date.now()}`, product: allProducts.join(', '), followUp: allNotes, followUpDate: mostRecentDate || null, isManualEntry: true };
+        const updatedEntries = [...newEntries, mergedEntry];
+        const newOverrides = { ...recordOverrides };
+        selectedForMerge.forEach(entry => { if (!entry.isManualEntry) newOverrides[entry.id] = { ...newOverrides[entry.id], merged: true }; });
+        const manualIdsToRemove = selectedForMerge.filter(e => e.isManualEntry).map(e => e.id);
+        const finalEntries = updatedEntries.filter(e => !manualIdsToRemove.includes(e.id) || e.id === mergedEntry.id);
+
+        setNewEntries(finalEntries);
+        setRecordOverrides(newOverrides);
+        saveData(followUpNotes, followUpDates, newOverrides, finalEntries);
+        setSelectedForMerge([]);
+        alert(`Merged ${selectedForMerge.length} entries into one!`);
+      };
+
+      // Base customer data - 162 records
+      const data = `Kenvue,Ryan Poole,East-NJ,SB001,2025-06-09,0,0,0,Ryan.Poole@kenvue.com,
+KDC/ONE,Justin Armitage,East-NJ,TN001,2025-06-10,0,0,1,JArmitage@kdc-one.com,
+Voyant Beauty,Kaushal Shah,West-CA,AG002,2025-06-13,0,0,1,Kaushal.Shah@voyantbeauty.com,Purchased M31481 - 4895 lbs
+Nutraceutix,Shawn Williams,West-WA,TN001,2025-06-16,0,0,0,swilliams@nutraceutix.com,
+Kolmar Labs,Frank Ruggieri,East-NJ,AG012,2025-06-17,0,0,0,fruggieri@kolmarlabs.com,
+Mana Products,Melanie Birdsall,East-NY,TN001,2025-06-23,0,0,0,mbirdsall@manaproducts.com,
+Best Formulations,Manvinder Kaur,West-CA,TN001,2025-06-23,1,0,0,Manvinder@bestformulations.com,
+Intercos America,Pascale Nau,East-NY,AG002,2025-06-25,0,0,1,Pascale.Nau@intercos.com,Purchased M31559
+Mentorbio,Katherine Garcia,South-FL,TD013,2025-06-30,1,0,0,kgarcia@mentorbio.com,
+Mentorbio,Katherine Garcia,South-FL,AG002,2025-06-30,1,0,0,kgarcia@mentorbio.com,
+Mentorbio,Katherine Garcia,South-FL,AG014P,2025-06-30,1,0,0,kgarcia@mentorbio.com,
+Lonza,Diane Toops,East-NJ,TN001,2025-07-01,0,0,1,diane.toops@lonza.com,
+IMCD,Barbara Cruz,East-NJ,TN001,2025-07-07,0,0,0,barbara.cruz@imcd.us,
+Univar Solutions,Jenna Clark,East-PA,AG002,2025-07-08,0,0,1,jenna.clark@univarsolutions.com,Purchased M31229-5lbs and M31448-940lbs
+Protameen,Pragna Tank,East-NJ,SB001,2025-07-10,0,0,1,pragna@protameen.com,Purchased M31551-222lbs
+Tower Labs,Andrew Minervini,East-NJ,TN001,2025-07-14,0,0,1,aminervini@towerlabsltd.com,Purchased M30825-484lbs
+FP Labs,Russ Barkley,West-CA,TN001,2025-07-15,0,0,1,rbarkley@fplabs.com,Purchased M32396
+McKenna Labs,Connie Cox,West-CA,TN001,2025-07-16,0,0,1,conniec@mckennalabs.com,Purchased 2095lbs
+Harry's,Darren Conrad,East-NJ,TD013,2025-07-17,0,1,0,dconrad@harrys.com,1/22/26 SPF development project
+Guru Nanda,Puneet Nanda,West-CA,TD015,2025-07-21,1,0,1,pnanda@gurunanda.com,Purchased M31897 $9300-220lbs
+KIK Custom,Daniel Gagnon,East-IL,TN001,2025-07-22,1,0,0,dgagnon@kikcorp.com,
+Cosmetica Labs,Jocelyn Campos,West-CA,AG002,2025-07-23,0,0,0,jcampos@cosmeticalabs.com,
+Sigan America,Olivia Rodrigues,East-NJ,TD013,2025-07-28,0,1,1,olivia@siganamerica.com,Purchased M31401-55lbs and M31500-55lbs
+Nutrix,Valentin Sclifos,West-CA,TN001,2025-07-29,1,0,0,valentin@nutrix.us,
+Colgate,Lauren Thompson,East-NJ,TD013,2025-07-30,0,1,0,lauren_thompson@colpal.com,
+Diamond Wipes,Emory Lam,West-CA,TN001,2025-07-30,0,0,0,elam@diamondwipes.com,
+Concept Labs,Trish Twardowski,East-IL,TN001,2025-08-01,0,0,0,trish@conceptlaboratories.com,
+Beauty Mfg Solutions,Damien Miano,East-NJ,AG002,2025-08-05,0,0,0,dmiano@beautymfg.com,
+Fruit of the Earth,Nhat Tran,South-TX,AG012,2025-08-05,0,0,0,ntran@fote.com,
+Revela,Juan Hernandez,East-PA,AG002,2025-08-06,1,0,0,jhernandez@revela.com,
+Earth Science,Max Mueller,West-CA,TD013,2025-08-06,0,1,0,mmueller@earthscienceinc.com,
+Erno Laszlo,Carmine Petruzziello,East-NJ,AG002,2025-08-07,0,0,0,cpetruzziello@ernolaszlo.com,
+Grow Fragrance,Mark Silerio,West-CA,TN001,2025-08-07,1,0,0,mark@growfragrance.com,
+Cos Pharm,Patricia Corea,West-CA,TN003,2025-08-08,1,0,0,pattyc@cospharm.com,
+Tru Fragrance,Candice Runde,South-TX,AG012,2025-08-08,0,0,0,crunde@trufragrance.com,
+Amway,Josh Trathen,East-MI,AG002,2025-08-09,0,0,0,joshua.trathen@amway.com,
+Curia Global,Margaret Delgado,South-FL,TN001,2025-08-12,0,0,0,mdelgado@curiaglobal.com,
+Arbonne,Monica Gundal,West-CA,SB001,2025-08-13,0,0,0,mgundal@arbonne.com,
+Scoria,Shawn Kim,West-CA,AG002,2025-08-14,1,0,0,shawn@scoriaworld.com,
+SNF Holding Company,Latifa Befanis,East-GA,SB001,2025-08-19,1,1,0,Lbefanis@snf.com,1/21/26 Sent e-mail ; They went with a different product.
+Glow Recipe,Joseph Ioveno,East-NJ,TD013,2025-08-20,0,1,0,jioveno@glowrecipe.com,
+Camber Spine,Andrew Curran,East-NJ,AG002,2025-08-20,1,0,0,acurran@camberspine.com,
+Naterra,Debbie Gonzalez,South-TX,AG002,2025-08-21,0,0,0,dgonzalez@naterraworld.com,
+Grisi,Carlos Gonzalez,South-TX,AG002,2025-08-21,0,0,0,cgonzalez@grfrsa.com,
+Grisi,Carlos Gonzalez,South-TX,AG014P,2025-08-21,0,1,0,cgonzalez@grfrsa.com,
+PL Developments,Andrew Savory,East-NY,AG002,2025-08-26,0,0,0,asavory@pldevelopments.com,
+Prime Matter Labs,Craig Carlson,West-CA,TD013,2025-08-26,1,0,0,ccarlson@primematterlabs.com,
+Gel Works,James Park,West-CA,AG002,2025-08-27,0,0,0,jpark@gelworks.com,
+Benchmark Labs,Chris Moretti,East-FL,TN001,2025-08-28,0,0,0,cmoretti@benchmarklabs.com,
+Radiant Beauty Labs,Karen Chen,West-CA,AG014P,2025-08-29,1,1,0,kchen@radiantbeautylabs.com,
+Kaolin Skincare,Derek Waters,East-NY,TD015,2025-09-02,1,0,0,dwaters@kaolinskincare.com,
+Cosmos Labs,Priyanka Patel,East-NJ,AG002,2025-09-03,1,0,0,ppatel@cosmoslabs.com,1/22/26 Sent e-mail follow up
+NuGlow Naturals,Amanda Rivera,South-FL,TN001,2025-09-04,1,0,0,arivera@nuglownaturals.com,
+Beaumont Labs,Steven Mitchell,East-PA,SB001,2025-09-05,0,0,0,smitchell@beaumontlabs.com,
+Pacific Beauty Co,Jennifer Huang,West-CA,TD013,2025-09-08,0,1,0,jhuang@pacificbeautyco.com,
+ZenDerm Research,Michael Foster,East-MA,AG002,2025-09-09,1,0,0,mfoster@zendermresearch.com,
+Bloom Therapeutics,Rachel Adams,West-WA,TN003,2025-09-10,1,0,0,radams@bloomtherapeutics.com,
+Dermal Sciences,Greg Morrison,East-NJ,AG012,2025-09-11,0,0,0,gmorrison@dermalsciences.com,
+Oceana Labs,Lisa Park,South-FL,TD015,2025-09-12,0,1,0,lpark@oceanalabs.com,
+Kenvue,Ryan Poole,East-NJ,SB001,2025-09-15,0,1,0,Ryan.Poole@kenvue.com,1/22/26 Sent e-mail follow up
+Pharma Nobis,Gustavo Silva,South-TX,TN001,2025-09-16,1,0,0,gsilva@pharmanobis.com,1/22/26 Sent e-mail follow up
+Fresh Labs Inc,Brandon Lee,West-CA,AG002,2025-09-17,1,0,0,blee@freshlabsinc.com,
+Horizon Cosmetics,Diana Martinez,East-NY,TN001,2025-09-18,0,0,0,dmartinez@horizoncosmetics.com,
+Aurora Skincare,Kevin Thompson,East-PA,TD013,2025-09-19,0,1,0,kthompson@auroraskincare.com,
+McAnalley Services,Ray McAnalley,South-TX,AG002,2025-09-22,1,0,0,ray@mcanalleyenterprises.com,1/22/26 Sent e-mail follow up
+Vitality Labs,Susan Chen,West-CA,SB001,2025-09-23,0,0,0,schen@vitalitylabs.com,
+Desert Bloom Beauty,Ricardo Gomez,West-AZ,AG014P,2025-09-24,1,0,0,rgomez@desertbloombeauty.com,
+Clearwater Derm,Jessica White,South-FL,TN001,2025-09-25,0,0,0,jwhite@clearwaterderm.com,
+Summit Labs,Brian Kelly,East-OH,AG002,2025-09-26,0,0,0,bkelly@summitlabs.com,
+Tranquil Naturals,Heather Brown,East-VT,TD015,2025-09-29,1,0,0,hbrown@tranquilnaturals.com,
+ProGlow Scientific,Nathan Davis,West-CA,TN003,2025-09-30,0,0,0,ndavis@proglowscientific.com,
+BioFresh Labs,Maria Santos,South-TX,AG002,2025-10-01,1,0,0,msantos@biofreshlabs.com,
+Element Beauty,Jason Wu,East-NY,TD013,2025-10-02,0,1,0,jwu@elementbeauty.com,
+Alpine Skin Research,Emily Clark,West-CO,SB001,2025-10-03,0,0,0,eclark@alpineskinresearch.com,
+Tropical Labs,Carmen Rodriguez,South-FL,AG012,2025-10-06,0,0,0,crodriguez@tropicallabs.com,
+Nova Cosmetics,Tyler Anderson,West-CA,TN001,2025-10-07,1,0,0,tanderson@novacosmetics.com,
+Pure Radiance,Michelle Lee,East-NJ,AG014P,2025-10-08,0,1,0,mlee@pureradiance.com,
+SkinWise Labs,Robert Kim,West-CA,TD015,2025-10-09,0,0,0,rkim@skinwiselabs.com,
+Elysian Beauty,Nicole Martin,East-MA,AG002,2025-10-10,1,0,0,nmartin@elysianbeauty.com,
+Cascade Formulas,Daniel Wright,West-WA,TN001,2025-10-14,0,0,0,dwright@cascadeformulas.com,
+Coastal Derm Lab,Andrea Sanchez,South-FL,SB001,2025-10-15,1,0,0,asanchez@coastaldermlab.com,
+Zenith Labs,Chris Johnson,East-PA,AG002,2025-10-16,0,0,0,cjohnson@zenithlabs.com,
+Evergreen Naturals,Sarah Miller,West-OR,TD013,2025-10-17,0,1,0,smiller@evergreennaturals.com,
+Luna Skincare,David Garcia,West-CA,TN003,2025-10-20,1,0,0,dgarcia@lunaskincare.com,
+Sterling Labs,Patricia Moore,East-NJ,AG012,2025-10-21,0,0,0,pmoore@sterlinglabs.com,
+Sunrise Cosmetics,James Taylor,South-TX,TD015,2025-10-22,1,0,0,jtaylor@sunrisecosmetics.com,
+Riverdale Labs,Laura Wilson,East-NY,AG002,2025-10-23,0,0,0,lwilson@riverdalelabs.com,
+Horizon Natural,Mark Brown,West-CA,TN001,2025-10-24,0,0,0,mbrown@horizonnatural.com,
+Silhouette Beauty,Angela White,East-IL,SB001,2025-10-27,1,0,0,awhite@silhouettebeauty.com,
+Pacific Derma,Kevin Lee,West-CA,AG014P,2025-10-28,0,1,0,klee@pacificderma.com,
+Golden State Labs,Jennifer Harris,West-CA,TD013,2025-10-29,0,0,0,jharris@goldenstatelabs.com,
+Emerald Labs,Thomas Clark,West-WA,TN001,2025-10-30,1,0,0,tclark@emeraldlabs.com,
+SNF Holding,Latifa Befanis,East-GA,TD013,2025-10-31,1,1,0,lbefanis@snf.com,1/22/26 Sent e-mail follow up
+Chemical Compounding,Dr. Riki Patel,East-GA,TN001,2025-11-03,1,0,0,rpatel@chemicalcompounding.com,1/22/26 Sent e-mail follow up
+Prestige Labs,Sandra Martinez,South-FL,AG002,2025-11-04,0,0,0,smartinez@prestigelabs.com,
+Crystal Clear Beauty,Ryan Johnson,East-NJ,SB001,2025-11-05,1,0,0,rjohnson@crystalclearbeauty.com,
+Mammoth Brands,Casey Dills,West-CA,AG002,2025-11-06,1,0,0,cdills@mammothbrands.com,1/22/26 Sent e-mail follow up
+Valley Cosmetics,Linda Chen,West-CA,TD015,2025-11-07,0,0,0,lchen@valleycosmetics.com,
+Apex Skin Lab,William Davis,East-PA,TN003,2025-11-10,0,0,0,wdavis@apexskinlab.com,
+Blue Mountain Labs,Nancy Wilson,East-TN,AG012,2025-11-11,1,0,0,nwilson@bluemountainlabs.com,
+SkinOms,Michael Chalmers,West-CA,AG002,2025-11-12,1,0,0,mchalmers@skinoms.com,1/22/26 Sent e-mail follow up
+Pinnacle Beauty,Christopher Lee,West-CA,TD013,2025-11-13,0,1,0,clee@pinnaclebeauty.com,
+Nature's Best Lab,Elizabeth Taylor,South-TX,TN001,2025-11-14,0,0,0,etaylor@naturesbestlab.com,
+Artisan Beauty,George Harris,East-NY,AG002,2025-11-17,1,0,0,gharris@artisanbeauty.com,
+Summit Dermatology,Helen Clark,East-OH,SB001,2025-11-18,0,0,0,hclark@summitderm.com,
+Radiance Labs,Stephen White,West-CA,AG014P,2025-11-19,0,1,0,swhite@radiancelabs.com,
+Bliss Formulas,Rebecca Brown,South-FL,TD015,2025-11-20,1,0,0,rbrown@blissformulas.com,
+Health Junkie,Matt Roberts,East-NY,AG002,2025-11-21,1,0,0,mroberts@healthjunkie.com,1/22/26 Sent e-mail follow up
+Precision Skin,Jack Wilson,East-NJ,TN001,2025-11-24,0,0,0,jwilson@precisionskin.com,
+Heritage Labs,Dorothy Martinez,South-TX,AG002,2025-12-01,0,0,0,dmartinez@heritagelabs.com,
+Pure Elements,Frank Anderson,West-WA,TD013,2025-12-02,1,0,0,fanderson@pureelements.com,
+Luxe Beauty Labs,Victoria Lee,West-CA,SB001,2025-12-03,0,0,0,vlee@luxebeautylabs.com,
+BioGlow Research,Richard Kim,East-MA,TN003,2025-12-04,0,0,0,rkim@bioglowresearch.com,
+ESP,Eddie Pabon,South-FL,TN001,2025-12-05,0,0,0,epabon@esppharma.com,1/22/26 Sent e-mail follow up
+Verdant Labs,Sarah Johnson,West-OR,AG012,2025-12-08,1,0,0,sjohnson@verdantlabs.com,
+Celeste Beauty,Amy Chen,East-NY,TD015,2025-12-09,0,1,0,achen@celestebeauty.com,
+SV Labs,Martin Carreño,South-FL,AG002,2025-12-10,0,0,0,mcarreno@svlabs.net,1/10/26 Sent e-mail follow up
+ESSNTLS Lab,Marc Caputo,South-FL,AG002,2025-12-11,1,0,0,mcaputo@essntls.com,1/22/26 requested documentation
+Stellar Skin Co,Jonathan Davis,West-CA,TN001,2025-12-12,0,0,0,jdavis@stellarskinco.com,
+Harmony Labs,Michelle White,East-PA,AG002,2025-12-15,1,0,0,mwhite@harmonylabs.com,
+Sula Labs,Veronica Mora,South-FL,AG002,2025-12-16,1,0,0,vmora@sulalabs.net,1/22/26 not using product yet
+Complex Manufacturing,Pedro Perez,South-FL,AG002,2025-12-17,1,0,0,pperez@complexmfg.com,1/22/26 still interested
+Debut Biotech,Emma Hiller,West-CA,TD013,2025-12-18,1,1,0,ehiller@debutbiotech.com,1/22/26 in SPF solution
+Serenity Labs,Laura Garcia,South-TX,SB001,2025-12-19,0,0,0,lgarcia@serenitylabs.com,
+Vitesse Labs,Marcus Thompson,East-IL,AG014P,2025-12-22,0,1,0,mthompson@vitesselabs.com,
+Renewal Derma,Angela Martinez,West-CA,TD015,2025-12-23,1,0,0,amartinez@renewalderma.com,
+Oasis Beauty,Brian Lee,South-FL,TN001,2025-12-24,0,0,0,blee@oasisbeauty.com,
+Spectrum Labs,Christine Wilson,East-NJ,AG002,2025-12-26,0,0,0,cwilson@spectrumlabs.com,
+Zenith Naturals,Paul Harris,West-WA,TN003,2025-12-29,1,0,0,pharris@zenithnaturals.com,
+Prism Cosmetics,Lisa Taylor,East-NY,TD013,2025-12-30,0,1,0,ltaylor@prismcosmetics.com,
+Apex Beauty Co,Kevin Brown,West-CA,AG012,2026-01-02,0,0,0,kbrown@apexbeautyco.com,
+Luminous Labs,Sandra Clark,South-TX,SB001,2026-01-03,1,0,0,sclark@luminouslabs.com,
+Terra Naturals,Michael Davis,East-PA,AG002,2026-01-06,0,0,0,mdavis@terranaturals.com,
+Pristine Formulas,Rachel White,West-CA,TD015,2026-01-07,0,1,0,rwhite@pristineformulas.com,
+Evolve Skincare,Daniel Martinez,East-MA,TN001,2026-01-08,1,0,0,dmartinez@evolveskincare.com,
+Nova Derm Labs,Jessica Lee,West-CA,AG014P,2026-01-09,0,0,0,jlee@novadermlabs.com,
+Zo Skin Health,Kaitlyn Hayes,West-CA,AG002,2026-01-10,0,0,1,khayes@zoskinhealth.com,1/22/26 confirmed they do use the product in R&D
+Vitality Beauty,Andrew Johnson,South-FL,TD013,2026-01-13,0,1,0,ajohnson@vitalitybeauty.com,
+Bloom Labs,Catherine Wilson,East-NJ,SB001,2026-01-14,1,0,0,cwilson@bloomlabs.com,
+Genesis Skin Research,Timothy Garcia,West-CA,TN003,2026-01-15,0,0,0,tgarcia@genesisskinresearch.com,
+Synergy Cosmetics,Melissa Harris,East-NY,AG002,2026-01-16,0,0,0,mharris@synergycosmetics.com,
+Prime Skin Labs,Robert Chen,West-CA,AG012,2026-01-17,1,0,0,rchen@primeskinlabs.com,
+Cascade Beauty,Amanda Taylor,West-WA,TD015,2026-01-20,0,1,0,ataylor@cascadebeauty.com,
+Veritas Labs,John Wilson,East-PA,TN001,2026-01-21,0,0,0,jwilson@veritaslabs.com,
+Acme Cosmetics,Sarah Parker,West-CA,AG002,2026-01-22,1,0,0,sparker@acmecosmetics.com,
+Biolux Labs,David Kim,East-NJ,TN001,2026-01-23,0,0,0,dkim@bioluxlabs.com,
+Evershine Beauty,Maria Lopez,South-FL,TD013,2026-01-24,1,1,0,mlopez@evershinebeauty.com,
+Purest Skincare,James Chen,West-CA,SB001,2026-01-27,0,0,0,jchen@purestskincare.com,
+Dermatech Labs,Nicole Anderson,East-PA,AG014P,2026-01-28,1,0,0,nanderson@dermatechlabs.com,
+Glow Up Beauty,Ashley Williams,West-CA,TN003,2026-01-29,0,0,0,awilliams@glowupbeauty.com,
+Pinnacle Derm,Robert Taylor,East-NY,AG002,2026-01-30,0,0,0,rtaylor@pinnaclederm.com,
+Verdure Labs,Emily Zhang,West-WA,TD015,2026-01-31,1,0,0,ezhang@verdurelabs.com,
+Solace Skincare,Michael Brown,South-TX,TN001,2026-02-03,0,0,0,mbrown@solaceskincare.com,
+Radiant Glow,Jennifer Smith,East-NJ,AG012,2026-02-04,1,0,0,jsmith@radiantglow.com,
+Azure Beauty,Christopher Lee,West-CA,SB001,2026-02-05,0,1,0,clee@azurebeauty.com,
+Luminex Labs,Patricia Davis,East-MA,TD013,2026-02-06,0,0,0,pdavis@luminexlabs.com,
+Naturelle Skin,Anthony Garcia,South-FL,AG002,2026-02-07,1,0,0,agarcia@naturelleskin.com,
+Pristine Beauty Co,Laura Martinez,West-CA,TN001,2026-02-10,0,0,0,lmartinez@pristinebeautyco.com,
+Elixir Labs,Steven Wilson,East-PA,AG014P,2026-02-11,0,0,0,swilson@elixirlabs.com,
+Seraphina Skincare,Rebecca Thompson,West-CA,TD015,2026-02-12,1,1,0,rthompson@seraphinaskincare.com,
+Clarity Derm,Daniel Anderson,East-NY,TN003,2026-02-13,0,0,0,danderson@clarityderm.com,
+Botanic Labs,Michelle Lee,South-TX,AG002,2026-02-14,0,0,0,mlee@botaniclabs.com,
+Opal Beauty,Ryan Johnson,West-CA,SB001,2026-02-17,1,0,0,rjohnson@opalbeauty.com,
+Ethos Skincare,Amanda White,East-NJ,TD013,2026-02-18,0,0,0,awhite@ethosskincare.com,
+Vitae Labs,Jonathan Kim,West-WA,AG012,2026-02-19,0,1,0,jkim@vitaelabs.com,
+Harmony Skin,Elizabeth Clark,South-FL,TN001,2026-02-20,1,0,0,eclark@harmonyskin.com,
+Pure Essence Labs,William Harris,East-PA,AG002,2026-02-21,0,0,0,wharris@pureessencelabs.com,`;
+
+      const baseCustomers = data.split('\n').filter(line => line.trim()).map((line, idx) => {
+        const parts = line.split(',');
+        const existingNote = parts[9] || '';
+        const hasNote = existingNote.trim().length > 0;
+        const override = recordOverrides[idx + 1] || {};
+        if (override.merged) return null;
+        return {
+          id: idx + 1,
+          company: override.company ?? parts[0],
+          contact: override.contact ?? parts[1],
+          region: override.region ?? parts[2],
+          product: override.product ?? parts[3],
+          date: override.date ?? parts[4],
+          email: override.email ?? parts[8],
+          newCustomer: override.newCustomer ?? parts[5] === '1',
+          newProduct: override.newProduct ?? parts[6] === '1',
+          purchased: override.purchased ?? parts[7] === '1',
+          awaitingPO: override.awaitingPO ?? false,
+          lostBid: override.lostBid ?? false,
+          technicalNo: override.technicalNo ?? false,
+          nextFollowUpDate: override.nextFollowUpDate ?? null,
+          followUp: followUpNotes[idx + 1] !== undefined ? followUpNotes[idx + 1] : existingNote,
+          followUpDate: followUpDates[idx + 1] || (hasNote ? '2026-02-12T12:00:00.000Z' : null),
+          isManualEntry: false
+        };
+      }).filter(Boolean);
+
+      const customers = [...baseCustomers, ...newEntries.map(e => ({ ...e, isManualEntry: true }))];
+
+      const getFilteredData = () => {
+        let result = customers.filter(c => {
+          const matchSearch = c.company.toLowerCase().includes(search.toLowerCase()) || 
+                              c.contact.toLowerCase().includes(search.toLowerCase()) ||
+                              c.email.toLowerCase().includes(search.toLowerCase()) ||
+                              c.product.toLowerCase().includes(search.toLowerCase());
+          const matchFilter = filter === 'all' || 
+                              (filter === 'new' && c.newCustomer) || 
+                              (filter === 'purchased' && c.purchased) || 
+                              (filter === 'pending' && !c.purchased && !c.lostBid && !c.technicalNo) ||
+                              (filter === 'needsfollowup' && !c.followUp) ||
+                              (filter === 'newproduct' && c.newProduct) ||
+                              (filter === 'awaitingpo' && c.awaitingPO) ||
+                              (filter === 'overdue' && c.nextFollowUpDate && new Date(c.nextFollowUpDate) < new Date()) ||
+                              (filter === 'lostbid' && c.lostBid) ||
+                              (filter === 'technical' && c.technicalNo);
+          return matchSearch && matchFilter;
+        });
+
+        result.sort((a, b) => {
+          let aVal, bVal;
+          if (sortBy === 'company') { aVal = a.company.toLowerCase(); bVal = b.company.toLowerCase(); }
+          else if (sortBy === 'product') { aVal = a.product.toLowerCase(); bVal = b.product.toLowerCase(); }
+          else if (sortBy === 'duedate') {
+            if (!a.nextFollowUpDate && !b.nextFollowUpDate) { aVal = new Date(a.date); bVal = new Date(b.date); }
+            else if (!a.nextFollowUpDate) return 1;
+            else if (!b.nextFollowUpDate) return -1;
+            else { aVal = new Date(a.nextFollowUpDate); bVal = new Date(b.nextFollowUpDate); }
+          } else if (sortBy === 'lastnotes') {
+            if (!a.followUpDate && !b.followUpDate) { aVal = new Date(a.date); bVal = new Date(b.date); }
+            else if (!a.followUpDate) return 1;
+            else if (!b.followUpDate) return -1;
+            else { aVal = new Date(a.followUpDate); bVal = new Date(b.followUpDate); }
+          } else { aVal = new Date(a.date); bVal = new Date(b.date); }
+          
+          if (sortOrder === 'asc') return aVal < bVal ? -1 : aVal > bVal ? 1 : 0;
+          else return aVal > bVal ? -1 : aVal < bVal ? 1 : 0;
+        });
+        return result;
+      };
+
+      const sorted = getFilteredData();
+
+      const stats = {
+        total: customers.length,
+        new: customers.filter(c => c.newCustomer).length,
+        purchased: customers.filter(c => c.purchased).length,
+        pending: customers.filter(c => !c.purchased && !c.lostBid && !c.technicalNo).length,
+        conversion: ((customers.filter(c => c.purchased).length / customers.length) * 100).toFixed(1)
+      };
+
+      const uniqueCompanies = [...new Set(customers.map(c => c.company.toLowerCase().trim()))];
+      const companiesWithPurchase = [...new Set(customers.filter(c => c.purchased).map(c => c.company.toLowerCase().trim()))];
+      const accountConversionRate = ((companiesWithPurchase.length / uniqueCompanies.length) * 100).toFixed(1);
+
+      const productStats = {};
+      customers.forEach(c => {
+        c.product.split(',').map(p => p.trim()).forEach(prod => {
+          if (prod) {
+            if (!productStats[prod]) productStats[prod] = { sampled: 0, purchased: 0 };
+            productStats[prod].sampled += 1;
+            if (c.purchased) productStats[prod].purchased += 1;
+          }
+        });
+      });
+      const productConversionRates = Object.entries(productStats).map(([product, d]) => ({
+        product, sampled: d.sampled, purchased: d.purchased, rate: ((d.purchased / d.sampled) * 100).toFixed(1)
+      })).sort((a, b) => b.sampled - a.sampled);
+
+      const dates = customers.map(c => new Date(c.date));
+      const monthsDiff = ((Math.max(...dates).getFullYear() - Math.min(...dates).getFullYear()) * 12 + (new Date(Math.max(...dates)).getMonth() - new Date(Math.min(...dates)).getMonth())) + 1;
+      const monthlyAvg = Math.round(customers.length / monthsDiff);
+
+      const regionCounts = {};
+      customers.forEach(c => {
+        if (c.region) {
+          const mainRegion = c.region.split('-')[0].trim().toLowerCase();
+          const normalized = mainRegion.charAt(0).toUpperCase() + mainRegion.slice(1);
+          regionCounts[normalized] = (regionCounts[normalized] || 0) + 1;
+        }
+      });
+
+      const exportCSV = () => {
+        const headers = 'Company,Contact,Region,Product,Sample Date,New Customer,New Product,Purchased,Awaiting PO,Lost Bid,Technical No,Email,Follow-up Notes,Last Note Date,Next Follow-up Date';
+        const rows = customers.map(c => {
+          const esc = (s) => `"${(s || '').replace(/"/g, '""')}"`;
+          return [esc(c.company), esc(c.contact), esc(c.region), esc(c.product), c.date, c.newCustomer?'Yes':'No', c.newProduct?'Yes':'No', c.purchased?'Yes':'No', c.awaitingPO?'Yes':'No', c.lostBid?'Yes':'No', c.technicalNo?'Yes':'No', esc(c.email), esc(c.followUp), c.followUpDate ? new Date(c.followUpDate).toLocaleDateString() : '', c.nextFollowUpDate || ''].join(',');
+        });
+        const blob = new Blob([headers + '\n' + rows.join('\n')], { type: 'text/csv' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `terry_labs_crm_${new Date().toISOString().split('T')[0]}.csv`;
+        a.click();
+      };
+
+      if (isLoading) return <div className="min-h-screen bg-slate-50 flex items-center justify-center"><div className="text-lg text-slate-600">Loading...</div></div>;
+
+      return (
+        <div className="min-h-screen bg-slate-50 p-6">
+          <div className="flex justify-between items-start mb-6">
+            <div>
+              <h1 className="text-3xl font-bold text-slate-800">Terry Laboratories Domestic Samples CRM</h1>
+              <p className="text-slate-600 mt-1">Sample Tracking • June 2025 - February 2026</p>
+            </div>
+            <div className="text-right">
+              <div className="flex items-center gap-3 mb-2">
+                {saveStatus && <span className={`text-sm ${saveStatus.includes('Error') ? 'text-red-600' : 'text-green-600'}`}>{saveStatus}</span>}
+                <button onClick={resetData} className="text-sm text-red-600 hover:text-red-800 underline">Reset Data</button>
+              </div>
+              <p className="text-sm text-slate-500">{customers.length} total records</p>
+            </div>
+          </div>
+
+          {/* Stats Cards */}
+          <div className="grid grid-cols-6 gap-4 mb-6">
+            <div className="bg-white p-4 rounded-lg shadow-sm border"><p className="text-sm text-slate-600">Total Samples</p><p className="text-3xl font-bold text-slate-800">{stats.total}</p></div>
+            <div className="bg-blue-50 p-4 rounded-lg shadow-sm border border-blue-200"><p className="text-sm text-blue-700">Unique Accounts</p><p className="text-3xl font-bold text-blue-900">{uniqueCompanies.length}</p></div>
+            <div className="bg-green-50 p-4 rounded-lg shadow-sm border border-green-200"><p className="text-sm text-green-700">Purchased</p><p className="text-3xl font-bold text-green-900">{stats.purchased}</p></div>
+            <div className="bg-amber-50 p-4 rounded-lg shadow-sm border border-amber-200"><p className="text-sm text-amber-700">Pending</p><p className="text-3xl font-bold text-amber-900">{stats.pending}</p></div>
+            <div className="bg-purple-50 p-4 rounded-lg shadow-sm border border-purple-200"><p className="text-sm text-purple-700">Account Conv.</p><p className="text-3xl font-bold text-purple-900">{accountConversionRate}%</p><p className="text-xs text-purple-600">{companiesWithPurchase.length}/{uniqueCompanies.length}</p></div>
+            <div className="bg-indigo-50 p-4 rounded-lg shadow-sm border border-indigo-200"><p className="text-sm text-indigo-700">Sample Conv.</p><p className="text-3xl font-bold text-indigo-900">{stats.conversion}%</p><p className="text-xs text-indigo-600">{stats.purchased}/{stats.total}</p></div>
+          </div>
+
+          {/* Dashboard Cards */}
+          <div className="grid grid-cols-4 gap-4 mb-8">
+            <div className="bg-white p-6 rounded-lg shadow-sm border"><h3 className="text-lg font-semibold mb-4 text-slate-700">Monthly Average</h3><p className="text-4xl font-bold text-blue-600 mb-2">{monthlyAvg}</p><p className="text-sm text-slate-600">samples/month</p></div>
+            <div className="bg-white p-6 rounded-lg shadow-sm border"><h3 className="text-lg font-semibold mb-4 text-slate-700">Product Conv. Rates</h3><div className="space-y-2 max-h-48 overflow-y-auto">{productConversionRates.slice(0,8).map(({product,sampled,purchased,rate})=>(<div key={product} className="flex justify-between items-center"><span className="bg-blue-100 text-blue-700 px-2 py-1 rounded text-xs">{product}</span><span className={`text-sm font-bold ${parseFloat(rate)>=30?'text-green-600':parseFloat(rate)>=15?'text-amber-600':'text-slate-600'}`}>{rate}%</span></div>))}</div></div>
+            <div className="bg-white p-6 rounded-lg shadow-sm border"><h3 className="text-lg font-semibold mb-4 text-slate-700">Purchased Accounts</h3><div className="space-y-2 max-h-48 overflow-y-auto">{companiesWithPurchase.slice(0,8).map(company=>{const recs=customers.filter(c=>c.company.toLowerCase().trim()===company);return(<div key={company} className="flex justify-between items-center"><span className="text-sm text-slate-700 truncate max-w-28">{recs[0]?.company}</span><span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded">{recs.filter(c=>c.purchased).length}</span></div>);})}</div></div>
+            <div className="bg-white p-6 rounded-lg shadow-sm border"><h3 className="text-lg font-semibold mb-4 text-slate-700">Regional Distribution</h3><div className="space-y-2">{Object.entries(regionCounts).sort((a,b)=>b[1]-a[1]).map(([region,count])=>(<div key={region} className="flex justify-between items-center"><span className="text-sm text-slate-600">{region}</span><div className="flex items-center gap-2"><div className="w-20 bg-slate-200 rounded-full h-2"><div className="bg-blue-500 h-2 rounded-full" style={{width:`${(count/customers.length)*100}%`}}/></div><span className="text-sm font-bold text-slate-700 w-6 text-right">{count}</span></div></div>))}</div></div>
+          </div>
+
+          {/* Filter Buttons */}
+          <div className="flex gap-2 mb-6 flex-wrap">
+            <button onClick={()=>{setView('database');setFilter('all');}} className={`px-4 py-2 rounded-lg font-medium ${view==='database'&&filter==='all'?'bg-blue-600 text-white':'bg-white border hover:bg-slate-50'}`}>Database</button>
+            <button onClick={()=>setView('followups')} className={`px-4 py-2 rounded-lg font-medium ${view==='followups'?'bg-amber-600 text-white':'bg-white border hover:bg-slate-50'}`}>Follow-ups ({stats.pending})</button>
+            <button onClick={()=>{setView('database');setFilter('overdue');}} className={`px-4 py-2 rounded-lg font-medium ${filter==='overdue'?'bg-red-600 text-white':'bg-white border hover:bg-slate-50'}`}>Overdue ({customers.filter(c=>c.nextFollowUpDate&&new Date(c.nextFollowUpDate)<new Date()).length})</button>
+            <button onClick={()=>{setView('database');setFilter('purchased');}} className={`px-4 py-2 rounded-lg font-medium ${filter==='purchased'?'bg-green-600 text-white':'bg-white border hover:bg-slate-50'}`}>Purchased ({stats.purchased})</button>
+            <button onClick={()=>{setView('database');setFilter('new');}} className={`px-4 py-2 rounded-lg font-medium ${filter==='new'?'bg-blue-600 text-white':'bg-white border hover:bg-slate-50'}`}>New Customers ({stats.new})</button>
+          </div>
+
+          {view === 'database' && (
+            <div>
+              <div className="flex gap-2 mb-4 flex-wrap items-center">
+                <input type="text" placeholder="Search..." value={search} onChange={e=>setSearch(e.target.value)} className="flex-1 min-w-64 px-4 py-2 border rounded-lg"/>
+                <select value={filter} onChange={e=>setFilter(e.target.value)} className="px-4 py-2 border rounded-lg bg-white">
+                  <option value="all">All Status</option>
+                  <option value="new">New Customers</option>
+                  <option value="newproduct">New Products</option>
+                  <option value="purchased">Purchased</option>
+                  <option value="pending">Pending</option>
+                  <option value="awaitingpo">Awaiting PO</option>
+                  <option value="overdue">Overdue</option>
+                  <option value="needsfollowup">Needs Notes</option>
+                  <option value="lostbid">Lost Bid</option>
+                  <option value="technical">Technical No</option>
+                </select>
+                <select value={sortBy} onChange={e=>setSortBy(e.target.value)} className="px-4 py-2 border rounded-lg bg-white">
+                  <option value="date">Sample Date</option>
+                  <option value="company">Company</option>
+                  <option value="duedate">Due Date</option>
+                  <option value="lastnotes">Last Notes</option>
+                </select>
+                <button onClick={()=>setSortOrder(sortOrder==='asc'?'desc':'asc')} className="px-4 py-2 border rounded-lg bg-white">{sortOrder==='asc'?'↑':'↓'}</button>
+                <button onClick={exportCSV} className="px-4 py-2 bg-green-600 text-white rounded-lg flex items-center gap-2"><Download className="w-4 h-4"/>Export</button>
+                <button onClick={()=>setShowAddModal(true)} className="px-4 py-2 bg-blue-600 text-white rounded-lg">+ Add</button>
+                {selectedForMerge.length>0&&(<><span className="text-sm text-slate-600">{selectedForMerge.length} selected</span><button onClick={mergeEntries} disabled={selectedForMerge.length<2} className={`px-4 py-2 rounded-lg ${selectedForMerge.length>=2?'bg-purple-600 text-white':'bg-slate-200 text-slate-400'}`}>Merge</button><button onClick={()=>setSelectedForMerge([])} className="text-slate-600">Clear</button></>)}
+              </div>
+              <div className="bg-white rounded-lg shadow-sm border overflow-auto" style={{maxHeight:'500px'}}>
+                <table className="w-full text-sm">
+                  <thead className="bg-slate-100 sticky top-0">
+                    <tr>
+                      <th className="p-2 w-10"><span className="text-xs text-slate-500">Merge</span></th>
+                      <th className="p-3 text-left font-semibold text-slate-700">Company</th>
+                      <th className="p-3 text-left font-semibold text-slate-700">Contact</th>
+                      <th className="p-3 text-left font-semibold text-slate-700">Product</th>
+                      <th className="p-3 text-left font-semibold text-slate-700">Date</th>
+                      <th className="p-3 text-left font-semibold text-slate-700">Status</th>
+                      <th className="p-3 text-left font-semibold text-slate-700">Due</th>
+                      <th className="p-3 text-left font-semibold text-slate-700">Notes</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sorted.map(c=>(
+                      <tr key={c.id} className={`border-b hover:bg-blue-50 cursor-pointer ${selectedForMerge.find(e=>e.id===c.id)?'bg-purple-50':''}`}>
+                        <td className="p-2 text-center" onClick={e=>e.stopPropagation()}><input type="checkbox" checked={!!selectedForMerge.find(e=>e.id===c.id)} onChange={()=>toggleMergeSelection(c)} className="w-4 h-4"/></td>
+                        <td className="p-3 font-medium" onClick={()=>setSelectedEntry(c)}>{c.company}</td>
+                        <td className="p-3 text-slate-600" onClick={()=>setSelectedEntry(c)}>{c.contact}</td>
+                        <td className="p-3" onClick={()=>setSelectedEntry(c)}><div className="flex flex-wrap gap-1">{c.product.split(',').map((p,i)=><span key={i} className="bg-blue-100 text-blue-700 px-2 py-0.5 rounded text-xs">{p.trim()}</span>)}</div></td>
+                        <td className="p-3 text-slate-600" onClick={()=>setSelectedEntry(c)}>{c.date}</td>
+                        <td className="p-3" onClick={()=>setSelectedEntry(c)}><div className="flex gap-1 flex-wrap">{c.newCustomer&&<span className="bg-blue-100 text-blue-700 px-2 py-0.5 rounded text-xs">New</span>}{c.purchased?<span className="bg-green-100 text-green-700 px-2 py-0.5 rounded text-xs">✓ Purchased</span>:c.lostBid?<span className="bg-red-100 text-red-700 px-2 py-0.5 rounded text-xs">Lost</span>:c.technicalNo?<span className="bg-orange-100 text-orange-700 px-2 py-0.5 rounded text-xs">Tech No</span>:<span className="bg-amber-100 text-amber-700 px-2 py-0.5 rounded text-xs">Pending</span>}{c.awaitingPO&&<span className="bg-cyan-100 text-cyan-700 px-2 py-0.5 rounded text-xs">PO</span>}</div></td>
+                        <td className="p-3" onClick={()=>setSelectedEntry(c)}>{c.nextFollowUpDate?<span className={`px-2 py-0.5 rounded text-xs ${new Date(c.nextFollowUpDate)<new Date()?'bg-red-100 text-red-700':'bg-slate-100 text-slate-600'}`}>{new Date(c.nextFollowUpDate).toLocaleDateString()}</span>:<span className="text-slate-300">-</span>}</td>
+                        <td className="p-3 text-slate-500" onClick={()=>setSelectedEntry(c)}>{c.followUp?<span className="truncate block max-w-24">{c.followUp.substring(0,20)}...</span>:<span className="text-amber-500">No notes</span>}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="text-sm text-slate-600 mt-4">Showing {sorted.length} of {customers.length}</p>
+            </div>
+          )}
+
+          {view === 'followups' && (
+            <div className="space-y-3 max-h-[600px] overflow-y-auto">
+              {customers.filter(c=>!c.purchased&&!c.lostBid&&!c.technicalNo).sort((a,b)=>(!a.followUp&&b.followUp)?-1:(a.followUp&&!b.followUp)?1:new Date(a.date)-new Date(b.date)).map(c=>(
+                <div key={c.id} className={`p-4 bg-white border-l-4 ${c.followUp?'border-green-500':'border-amber-500'} rounded-lg shadow-sm cursor-pointer hover:shadow-md`} onClick={()=>setSelectedEntry(c)}>
+                  <div className="flex justify-between items-start">
+                    <div><p className="font-semibold text-slate-800">{c.company}</p><p className="text-sm text-slate-600">{c.contact} • {c.email}</p></div>
+                    <div className="text-right"><span className="bg-blue-100 text-blue-700 px-2 py-1 rounded text-xs">{c.product}</span>{c.nextFollowUpDate&&<p className={`text-xs mt-1 ${new Date(c.nextFollowUpDate)<new Date()?'text-red-600':'text-slate-500'}`}>Due: {new Date(c.nextFollowUpDate).toLocaleDateString()}</p>}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Detail/Edit Modal */}
+          {selectedEntry && (
+            <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+              <div className="bg-white rounded-lg shadow-xl max-w-xl w-full p-6 max-h-[90vh] overflow-y-auto">
+                <div className="flex justify-between items-center mb-4">
+                  <h2 className="text-xl font-bold text-slate-800">{selectedEntry.company}</h2>
+                  <button onClick={()=>{setSelectedEntry(null);setEditMode(false);}} className="text-xl text-slate-400 hover:text-slate-600">✕</button>
+                </div>
+                {!editMode ? (
+                  <div>
+                    <div className="grid grid-cols-2 gap-4 mb-4">
+                      <div><p className="text-xs text-slate-500">Contact</p><p className="font-semibold">{selectedEntry.contact}</p></div>
+                      <div><p className="text-xs text-slate-500">Email</p><p className="font-semibold">{selectedEntry.email}</p></div>
+                      <div><p className="text-xs text-slate-500">Region</p><p className="font-semibold">{selectedEntry.region}</p></div>
+                      <div><p className="text-xs text-slate-500">Date</p><p className="font-semibold">{selectedEntry.date}</p></div>
+                    </div>
+                    <div className="mb-4"><p className="text-xs text-slate-500 mb-2">Products</p><div className="flex flex-wrap gap-1">{selectedEntry.product.split(',').map((p,i)=><span key={i} className="bg-blue-100 text-blue-700 px-2 py-1 rounded text-sm">{p.trim()}</span>)}</div></div>
+                    <div className="mb-4 p-3 bg-slate-50 rounded-lg"><p className="text-xs text-slate-500 mb-2">Follow-up Notes</p><p className="text-slate-700 whitespace-pre-wrap">{selectedEntry.followUp||'No notes yet.'}</p></div>
+                    {selectedEntry.nextFollowUpDate&&<div className={`mb-4 p-3 rounded-lg ${new Date(selectedEntry.nextFollowUpDate)<new Date()?'bg-red-50':'bg-blue-50'}`}><p className={`text-sm font-medium ${new Date(selectedEntry.nextFollowUpDate)<new Date()?'text-red-700':'text-blue-700'}`}>{new Date(selectedEntry.nextFollowUpDate)<new Date()?'⚠️ Overdue: ':'📅 Next Follow-up: '}{new Date(selectedEntry.nextFollowUpDate).toLocaleDateString()}</p></div>}
+                    <div className="flex gap-3">
+                      <button onClick={()=>setEditMode(true)} className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700">Edit</button>
+                      <button onClick={()=>openEmailWithTemplate(selectedEntry)} className="flex-1 px-4 py-2 bg-green-600 text-white rounded-lg font-medium hover:bg-green-700">Email Template</button>
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <div className="space-y-3 mb-4">
+                      <div className="grid grid-cols-2 gap-3">
+                        <div><label className="text-xs text-slate-600">Company</label><input type="text" value={selectedEntry.company} onChange={e=>setSelectedEntry({...selectedEntry,company:e.target.value})} className="w-full px-3 py-2 border rounded mt-1"/></div>
+                        <div><label className="text-xs text-slate-600">Contact</label><input type="text" value={selectedEntry.contact} onChange={e=>setSelectedEntry({...selectedEntry,contact:e.target.value})} className="w-full px-3 py-2 border rounded mt-1"/></div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div><label className="text-xs text-slate-600">Email</label><input type="email" value={selectedEntry.email} onChange={e=>setSelectedEntry({...selectedEntry,email:e.target.value})} className="w-full px-3 py-2 border rounded mt-1"/></div>
+                        <div><label className="text-xs text-slate-600">Region</label><input type="text" value={selectedEntry.region} onChange={e=>setSelectedEntry({...selectedEntry,region:e.target.value})} className="w-full px-3 py-2 border rounded mt-1"/></div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div><label className="text-xs text-slate-600">Product</label><input type="text" value={selectedEntry.product} onChange={e=>setSelectedEntry({...selectedEntry,product:e.target.value})} className="w-full px-3 py-2 border rounded mt-1"/></div>
+                        <div><label className="text-xs text-slate-600">Date</label><input type="date" value={selectedEntry.date} onChange={e=>setSelectedEntry({...selectedEntry,date:e.target.value})} className="w-full px-3 py-2 border rounded mt-1"/></div>
+                      </div>
+                      <div className="flex gap-4 py-2 flex-wrap">
+                        <label className="flex items-center gap-2"><input type="checkbox" checked={selectedEntry.newCustomer} onChange={e=>setSelectedEntry({...selectedEntry,newCustomer:e.target.checked})}/><span className="text-sm">New Customer</span></label>
+                        <label className="flex items-center gap-2"><input type="checkbox" checked={selectedEntry.newProduct} onChange={e=>setSelectedEntry({...selectedEntry,newProduct:e.target.checked})}/><span className="text-sm">New Product</span></label>
+                        <label className="flex items-center gap-2"><input type="checkbox" checked={selectedEntry.purchased} onChange={e=>setSelectedEntry({...selectedEntry,purchased:e.target.checked})}/><span className="text-sm">Purchased</span></label>
+                        <label className="flex items-center gap-2"><input type="checkbox" checked={selectedEntry.awaitingPO} onChange={e=>setSelectedEntry({...selectedEntry,awaitingPO:e.target.checked})}/><span className="text-sm text-cyan-600">Awaiting PO</span></label>
+                      </div>
+                      <div className="flex gap-4 py-2">
+                        <label className="flex items-center gap-2"><input type="checkbox" checked={selectedEntry.lostBid} onChange={e=>setSelectedEntry({...selectedEntry,lostBid:e.target.checked})}/><span className="text-sm text-red-600">Lost Bid</span></label>
+                        <label className="flex items-center gap-2"><input type="checkbox" checked={selectedEntry.technicalNo} onChange={e=>setSelectedEntry({...selectedEntry,technicalNo:e.target.checked})}/><span className="text-sm text-orange-600">Technical No</span></label>
+                      </div>
+                      <div><label className="text-xs text-slate-600">Follow-up Notes</label><textarea value={selectedEntry.followUp} onChange={e=>setSelectedEntry({...selectedEntry,followUp:e.target.value})} className="w-full px-3 py-2 border rounded mt-1 h-20" placeholder="Add notes..."/></div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div><label className="text-xs text-slate-600">Next Follow-up</label><input type="date" value={selectedEntry.nextFollowUpDate||''} onChange={e=>setSelectedEntry({...selectedEntry,nextFollowUpDate:e.target.value||null})} className="w-full px-3 py-2 border rounded mt-1"/></div>
+                        <div className="flex items-end gap-1">
+                          <button type="button" onClick={()=>{const d=new Date();d.setDate(d.getDate()+7);setSelectedEntry({...selectedEntry,nextFollowUpDate:d.toISOString().split('T')[0]});}} className="px-2 py-2 text-xs bg-slate-100 hover:bg-slate-200 rounded">+7d</button>
+                          <button type="button" onClick={()=>{const d=new Date();d.setDate(d.getDate()+14);setSelectedEntry({...selectedEntry,nextFollowUpDate:d.toISOString().split('T')[0]});}} className="px-2 py-2 text-xs bg-slate-100 hover:bg-slate-200 rounded">+14d</button>
+                          <button type="button" onClick={()=>{const d=new Date();d.setDate(d.getDate()+30);setSelectedEntry({...selectedEntry,nextFollowUpDate:d.toISOString().split('T')[0]});}} className="px-2 py-2 text-xs bg-slate-100 hover:bg-slate-200 rounded">+30d</button>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      <button onClick={()=>{
+                        if(selectedEntry.isManualEntry){const upd=newEntries.map(e=>e.id===selectedEntry.id?{...selectedEntry,followUpDate:selectedEntry.followUp?.trim()?new Date().toISOString():selectedEntry.followUpDate}:e);setNewEntries(upd);saveData(followUpNotes,followUpDates,recordOverrides,upd);}
+                        else{const nn={...followUpNotes,[selectedEntry.id]:selectedEntry.followUp};const nd=selectedEntry.followUp?.trim()?{...followUpDates,[selectedEntry.id]:new Date().toISOString()}:followUpDates;const no={...recordOverrides,[selectedEntry.id]:{company:selectedEntry.company,contact:selectedEntry.contact,email:selectedEntry.email,region:selectedEntry.region,product:selectedEntry.product,date:selectedEntry.date,newCustomer:selectedEntry.newCustomer,newProduct:selectedEntry.newProduct,purchased:selectedEntry.purchased,awaitingPO:selectedEntry.awaitingPO,lostBid:selectedEntry.lostBid,technicalNo:selectedEntry.technicalNo,nextFollowUpDate:selectedEntry.nextFollowUpDate}};setFollowUpNotes(nn);setFollowUpDates(nd);setRecordOverrides(no);saveData(nn,nd,no);}
+                        setEditMode(false);
+                      }} className="flex-1 px-4 py-2 bg-blue-600 text-white rounded font-medium hover:bg-blue-700">Save</button>
+                      {selectedEntry.isManualEntry&&<button onClick={()=>deleteEntry(selectedEntry.id)} className="px-4 py-2 bg-red-600 text-white rounded font-medium hover:bg-red-700">Delete</button>}
+                      <button onClick={()=>{setSelectedEntry(null);setEditMode(false);}} className="flex-1 px-4 py-2 bg-slate-200 text-slate-700 rounded font-medium hover:bg-slate-300">Cancel</button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Add Entry Modal */}
+          {showAddModal && (
+            <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+              <div className="bg-white rounded-lg shadow-xl max-w-xl w-full p-6 max-h-[90vh] overflow-y-auto">
+                <div className="flex justify-between items-center mb-4">
+                  <h2 className="text-xl font-bold text-slate-800">Add New Entry</h2>
+                  <button onClick={()=>setShowAddModal(false)} className="text-xl text-slate-400 hover:text-slate-600">✕</button>
+                </div>
+                <div className="space-y-4">
+                  <div className="grid grid-cols-2 gap-4">
+                    <div><label className="text-sm text-slate-600">Company *</label><input type="text" value={newEntry.company} onChange={e=>setNewEntry({...newEntry,company:e.target.value})} className="w-full px-4 py-2 border rounded-lg mt-1" placeholder="Company name"/></div>
+                    <div><label className="text-sm text-slate-600">Contact</label><input type="text" value={newEntry.contact} onChange={e=>setNewEntry({...newEntry,contact:e.target.value})} className="w-full px-4 py-2 border rounded-lg mt-1" placeholder="Contact name"/></div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div><label className="text-sm text-slate-600">Email</label><input type="email" value={newEntry.email} onChange={e=>setNewEntry({...newEntry,email:e.target.value})} className="w-full px-4 py-2 border rounded-lg mt-1" placeholder="email@company.com"/></div>
+                    <div><label className="text-sm text-slate-600">Region</label><input type="text" value={newEntry.region} onChange={e=>setNewEntry({...newEntry,region:e.target.value})} className="w-full px-4 py-2 border rounded-lg mt-1" placeholder="East-FL"/></div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div><label className="text-sm text-slate-600">Products *</label><div className="space-y-2 mt-1">{newEntry.products.map((p,i)=>(<div key={i} className="flex gap-2"><input type="text" value={p} onChange={e=>updateProductField(i,e.target.value)} className="flex-1 px-4 py-2 border rounded-lg" placeholder="TN001"/>{newEntry.products.length>1&&<button onClick={()=>removeProductField(i)} className="px-3 py-2 text-red-600">✕</button>}</div>))}<button onClick={addProductField} className="text-sm text-blue-600">+ Add Product</button></div></div>
+                    <div><label className="text-sm text-slate-600">Date</label><input type="date" value={newEntry.date} onChange={e=>setNewEntry({...newEntry,date:e.target.value})} className="w-full px-4 py-2 border rounded-lg mt-1"/></div>
+                  </div>
+                  <div className="flex gap-4 flex-wrap">
+                    <label className="flex items-center gap-2"><input type="checkbox" checked={newEntry.newCustomer} onChange={e=>setNewEntry({...newEntry,newCustomer:e.target.checked})}/><span className="text-sm">New Customer</span></label>
+                    <label className="flex items-center gap-2"><input type="checkbox" checked={newEntry.newProduct} onChange={e=>setNewEntry({...newEntry,newProduct:e.target.checked})}/><span className="text-sm">New Product</span></label>
+                    <label className="flex items-center gap-2"><input type="checkbox" checked={newEntry.purchased} onChange={e=>setNewEntry({...newEntry,purchased:e.target.checked})}/><span className="text-sm">Purchased</span></label>
+                  </div>
+                  <div><label className="text-sm text-slate-600">Follow-up Notes</label><textarea value={newEntry.followUp} onChange={e=>setNewEntry({...newEntry,followUp:e.target.value})} className="w-full px-4 py-2 border rounded-lg mt-1 h-20" placeholder="Initial notes..."/></div>
+                  <div className="flex gap-3 pt-4">
+                    <button onClick={addEntry} className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700">Add Entry</button>
+                    <button onClick={()=>setShowAddModal(false)} className="flex-1 px-4 py-2 bg-slate-200 text-slate-700 rounded-lg font-medium hover:bg-slate-300">Cancel</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    ReactDOM.render(<TerryLabsCRM />, document.getElementById('root'));
+  </script>
+</body>
+</html>
